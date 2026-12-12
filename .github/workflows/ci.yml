@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package and verify Ashveil
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build .love archive
+        id: package
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version="$GITHUB_REF_NAME"
+            if [[ ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Expected a release tag in the form vMAJOR.MINOR.PATCH."
+              exit 1
+            fi
+          else
+            version="ci-${GITHUB_SHA:0:12}"
+          fi
+
+          mkdir -p dist
+          archive="$GITHUB_WORKSPACE/dist/Ashveil-$version.love"
+          git archive --format=zip --output="$archive" HEAD \
+            main.lua conf.lua engine core input render systems world
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+
+      - name: Install verification tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            love luajit unzip xvfb xauth libgl1-mesa-dri
+          love --version | grep -E '^LOVE 11\.5( |$)'
+
+      - name: Test gameplay under LÖVE
+        env:
+          ASHVEIL_TEST_SEEDS: ${{ github.ref_type == 'tag' && '256' || '32' }}
+          SDL_AUDIODRIVER: dummy
+        run: timeout --kill-after=5s 300s xvfb-run -a love tests
+
+      - name: Verify packaged game
+        env:
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+          SDL_AUDIODRIVER: dummy
+        run: |
+          cd "$RUNNER_TEMP"
+          unzip -tq "$ARCHIVE"
+          unzip -q "$ARCHIVE" -d ashveil-source
+          test -f ashveil-source/main.lua
+          test -f ashveil-source/conf.lua
+          find ashveil-source -type f -name '*.lua' \
+            -exec luajit -e 'for _, path in ipairs(arg) do assert(loadfile(path)) end' - {} + \
+            </dev/null
+          timeout --kill-after=5s 30s xvfb-run -a love "$ARCHIVE" --smoke-test \
+            2>&1 | tee ashveil-smoke.log
+          grep -Fx 'Ashveil smoke test passed' ashveil-smoke.log
+
+      - name: Generate checksum
+        working-directory: dist
+        run: sha256sum Ashveil-*.love > SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ashveil-package
+          path: |
+            dist/Ashveil-*.love
+            dist/SHA256SUMS.txt
+          if-no-files-found: error

@@ -12,9 +12,18 @@ local map = {
 	right = "right",
 
 	e = "interact",
+	tab = "cycle_poi",
 	f = "inspect",
 	c = "character",
 	i = "inventory",
+	g = "equipment",
+	p = "prepare",
+	j = "journal",
+	m = "map",
+	["1"] = "1",
+	["2"] = "2",
+	["3"] = "3",
+	["4"] = "4",
 	escape = "pause",
 }
 

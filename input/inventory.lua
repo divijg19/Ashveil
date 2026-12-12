@@ -1,7 +1,8 @@
 local M = {}
 
 function M.get_action(key)
-	if key == "i" or key == "escape" then
+	if key=="return" then return "use" end
+	if key == "escape" then
 		return "close"
 	elseif key == "up" then
 		return "up"

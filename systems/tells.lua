@@ -6,6 +6,18 @@ local DEFAULT_TELL = {
 }
 
 local TELLS = {
+	penitent = {
+		{text="The Penitent clasps its hands.",hints={"defend","recover"}},
+		{text="The Penitent breaks its silence.",hints={"attack","heavy_attack"}},
+	},
+	husk = {
+		{text="The Husk turns an empty face toward you.",hints={"defend","attack"}},
+		{text="A long breath rattles inside the shell.",hints={"heavy_attack","recover"}},
+	},
+	keeper = {
+		{text="The Keeper copies the tilt of your head.",hints={"attack","defend"}},
+		{text="Two shadows converge behind the Keeper.",hints={"recover","heavy_attack"}},
+	},
 	brute = {
 		{
 			text = "The Brute tenses its muscles.",
@@ -43,6 +55,7 @@ local TELLS = {
 		},
 	},
 	watcher = {
+		{text="The Watcher leans forward, eyes narrowing.",hints={"attack","heavy_attack"}},
 		{
 			text = "The Watcher studies you carefully.",
 			hints = {"defend", "recover"},
@@ -61,6 +74,7 @@ local TELLS = {
 		},
 	},
 	fanatic = {
+		{text="The Fanatic falls back into a crouch.",hints={"defend","recover"}},
 		{
 			text = "The Fanatic's grip tightens on its weapon.",
 			hints = {"attack", "heavy_attack"},
@@ -115,7 +129,7 @@ local RECOGNITION_TELLS = {
 	},
 }
 
-function M.select_tell(archetype, intent)
+function M.select_tell(rng, archetype, intent)
 	local pool = TELLS[archetype]
 	if not pool then
 		return DEFAULT_TELL
@@ -135,7 +149,7 @@ function M.select_tell(archetype, intent)
 		return DEFAULT_TELL
 	end
 
-	return candidates[love.math.random(#candidates)]
+	return candidates[rng:random(#candidates)]
 end
 
 function M.get_recognition_tell(archetype, tier)

@@ -1,196 +1,76 @@
-local Consumables = require("Engine.runtime.consumables")
-local Equipment = require("Engine.runtime.equipment")
-
+local Equipment = require("engine.runtime.equipment")
+local UI = require("render.ui")
+local Preparation = require("systems.preparation")
+local Consumables = require("engine.runtime.consumables")
+local links = require("render.pages")
 local M = {}
 
-local function equipped_name(player, slot)
-	local inst = Equipment.equipped_instance(player, slot)
-	if not inst then return nil end
-	local def = Equipment.def(inst.id)
-	return def and def.name or nil
-end
-
-local function format_provenance(floor, region, source)
-	local lines = {}
-	if floor then
-		table.insert(lines, "F" .. floor .. " \183 " .. (region or "?"))
-	else
-		table.insert(lines, "Location unknown")
-	end
-	table.insert(lines, source or "Unknown")
-	return lines
-end
-
-local function draw_equipment_list(lcx, lcy, player, cursor, has_cursor)
-	local equipment = (player.inventory and player.inventory.equipment) or {}
-	local line_h = 20
-
-	love.graphics.setColor(0.9, 0.9, 0.9, 1)
-	love.graphics.print("Equipment:", lcx, lcy)
-	lcy = lcy + line_h
-
-	if #equipment == 0 then
-		love.graphics.setColor(0.5, 0.5, 0.5, 1)
-		love.graphics.print("(nothing recovered yet)", lcx + 16, lcy)
-		lcy = lcy + line_h
-		return lcy, nil
-	end
-
-	for i, inst in ipairs(equipment) do
-		local def = Equipment.def(inst.id)
-		if def then
-			if has_cursor and i == cursor then
-				love.graphics.setColor(1, 0.85, 0.5, 1)
-				love.graphics.print(">", lcx + 12, lcy)
-				love.graphics.print(def.name, lcx + 32, lcy)
-			else
-				love.graphics.setColor(0.75, 0.75, 0.75, 1)
-				love.graphics.print(def.name, lcx + 32, lcy)
-			end
-			lcy = lcy + line_h
-		end
-	end
-
-	return lcy, equipment
-end
-
-local function draw_detail_panel(lcx, lcy, w, player, cursor, equipment)
-	local line_h = 20
-	local inst = equipment[cursor]
-	if not inst then return lcy end
-	local def = Equipment.def(inst.id)
-	if not def then return lcy end
-
-	lcy = lcy + 4
-
-	-- Provenance (narrative format)
-	love.graphics.setColor(0.6, 0.6, 0.6, 1)
-	love.graphics.print("Recovered:", lcx + 16, lcy)
-	lcy = lcy + line_h
-	local prov_lines = format_provenance(inst.floor, inst.region, inst.source)
-	for _, line in ipairs(prov_lines) do
-		love.graphics.setColor(0.55, 0.55, 0.55, 1)
-		love.graphics.print(line, lcx + 32, lcy)
-		lcy = lcy + line_h
-	end
-
-	lcy = lcy + 4
-
-	-- Kind
-	love.graphics.setColor(0.55, 0.55, 0.55, 1)
-	local kind_label = def.kind == "weapon" and "Weapon" or "Charm"
-	love.graphics.print("Type: " .. kind_label, lcx + 16, lcy)
-	lcy = lcy + line_h
-	lcy = lcy + 4
-
-	-- Description
-	love.graphics.setColor(0.5, 0.5, 0.5, 1)
-	love.graphics.printf(def.desc or "", lcx + 16, lcy, w - lcx - 56)
-	lcy = lcy + line_h * 2
-
-	-- Inspect text
-	love.graphics.setColor(0.45, 0.45, 0.45, 1)
-	love.graphics.printf("\"" .. (def.inspect or "") .. "\"", lcx + 16, lcy, w - lcx - 56)
-	lcy = lcy + line_h * 2
-
-	return lcy
-end
-
-local function draw_equipped_section(lcx, lcy, player)
-	local line_h = 20
-
-	love.graphics.setColor(0.9, 0.9, 0.9, 1)
-	love.graphics.print("Equipped", lcx, lcy)
-	lcy = lcy + line_h
-
-	love.graphics.setColor(0.75, 0.75, 0.75, 1)
-	local wname = equipped_name(player, "weapon") or "(empty)"
-	love.graphics.print("Weapon: " .. wname, lcx + 16, lcy)
-	lcy = lcy + line_h
-
-	local cname = equipped_name(player, "charm") or "(empty)"
-	love.graphics.print("Charm : " .. cname, lcx + 16, lcy)
-	lcy = lcy + line_h
-
-	return lcy
-end
-
 function M.draw(state)
-	local w = love.graphics.getWidth()
-	local h = love.graphics.getHeight()
-	local p = state.player
-
-	-- backdrop
-	love.graphics.setColor(0, 0, 0, 0.9)
-	love.graphics.rectangle("fill", 0, 0, w, h)
-
-	local lcx = 40
-	local lcy = 48
-	local line_h = 20
-	local equipment
-
-	-- title
-	love.graphics.setColor(0.9, 0.9, 0.9, 1)
-	love.graphics.print("INVENTORY", lcx, lcy)
-	lcy = lcy + line_h + 8
-
-	-- ============ Consumables ============
-	love.graphics.setColor(0.9, 0.9, 0.9, 1)
-	love.graphics.print("Consumables:", lcx, lcy)
-	lcy = lcy + line_h
-
-	local con_ids = {"bandage", "ration"}
-	local has_any = false
-	for _, cid in ipairs(con_ids) do
-		local count = Consumables.count(p, cid)
-		local def = Consumables.def(cid)
-		if def and count > 0 then
-			has_any = true
-			love.graphics.setColor(0.75, 0.75, 0.75, 1)
-			love.graphics.print(def.name .. " x" .. count, lcx + 16, lcy)
-			lcy = lcy + line_h
+	local p, selected = state.player, state.inventory_state.cursor
+	local bag = p.inventory
+	local view = state.inventory_state
+	local nav=links(p,view.page).."   [Esc] Close"
+	if view.page=="inventory" then
+		local rows = {}
+		local footer=nav
+		for i,entry in ipairs(view.entries) do
+			local id=entry.supply
+			local text=entry.title
+			if id then
+				local def=Consumables.def(id)
+				text=("%s × %d   ·   %s"):format(def.name,Consumables.count(p,id),def.desc)
+				if i==selected then
+					footer="[Enter] Use   "..footer
+					if view.note then text=text.."\n"..view.note end
+				end
+			elseif i==selected then
+				text=text.."\n"..entry.text
+			end
+			rows[i]={text,selected=i==selected,key=i}
 		end
+		if #rows>1 then
+			local browse="[Up / Down] Browse"
+			footer=browse..(UI.font(13):getWidth(browse.."   "..footer)>UI.dimensions()-40 and "\n" or "   ")..footer
+		end
+		table.insert(rows,1,{("Gold %d    ·    Veil shards %d"):format(p.gold,p.veil_shards),color=UI.sage})
+		return UI.page("Inventory · Vitality "..p.stats.vitality.." / "..Equipment.effective_max_vitality(p),rows,footer)
 	end
-	if not has_any then
-		love.graphics.setColor(0.5, 0.5, 0.5, 1)
-		love.graphics.print("(none)", lcx + 16, lcy)
-		lcy = lcy + line_h
+	local item = bag.equipment[selected]
+	local def = Equipment.def(item.id)
+	local current = Equipment.equipped_instance(p, def.kind)
+	local footer = "[Up / Down] Browse   "..(current==item and "[U] Unequip" or "[E] Equip").."   "..nav
+	local draft = {weapon=p.equipment.weapon,charm=p.equipment.charm,stance=p.stance}
+	draft[def.kind] = current ~= item and item.instance_id or nil
+	local comparison,stats = Preparation.compare(p,draft)
+	local function worn(slot)
+		local inst=Equipment.equipped_instance(p,slot)
+		return inst and Equipment.def(inst.id).name or "Empty"
 	end
-	lcy = lcy + 8
-
-	-- ============ Currencies ============
-	love.graphics.setColor(0.9, 0.9, 0.9, 1)
-	love.graphics.print("Currencies:", lcx, lcy)
-	lcy = lcy + line_h
-	love.graphics.setColor(0.75, 0.75, 0.75, 1)
-	love.graphics.print("Gold: " .. (p.gold or 0), lcx + 16, lcy)
-	lcy = lcy + line_h
-	love.graphics.print("Veil Shards: " .. (p.veil_shards or 0), lcx + 16, lcy)
-	lcy = lcy + line_h + 8
-
-	-- ============ Equipment ============
-	local inv_state = state.inventory_state or {}
-	local cursor = inv_state and inv_state.cursor or 1
-	local has_equipment = #((p.inventory and p.inventory.equipment) or {}) > 0
-	local has_cursor = has_equipment and inv_state and inv_state.initialized
-
-	lcy, equipment = draw_equipment_list(lcx, lcy, p, cursor, has_cursor)
-	lcy = lcy + 8
-
-	-- ============ Detail panel ============
-	if has_cursor then
-		lcy = draw_detail_panel(lcx, lcy, w, p, cursor, equipment)
+	local slots="Weapon: "..worn("weapon").."    ·    Charm: "..worn("charm")
+	if UI.compact then
+		return UI.page(("Equipment · %d / %d"):format(selected,#bag.equipment),{
+			{def.name..(current==item and " · worn" or ""),color=UI.gold},
+			{comparison,color=stats.vitality<p.stats.vitality and UI.ember or UI.sage},
+			{def.desc},{slots},{def.inspect.."\n"..(item.source or ""),color=UI.muted}},footer)
 	end
-	lcy = lcy + 8
-
-	-- ============ Equipped ============
-	lcy = draw_equipped_section(lcx, lcy, p)
-
-	-- ============ Action prompts ============
-	love.graphics.setColor(0.5, 0.5, 0.5, 1)
-	love.graphics.print("[I] Close   [Up/Down] Select   [E] Equip   [U] Unequip", lcx, h - 40)
-
-	love.graphics.setColor(1, 1, 1, 1)
+	local x, y, w = UI.panel("Equipment",footer,math.min(960,UI.dimensions()-56),550)
+	UI.label(slots,x,y,w,UI.sage)
+	UI.label("OWNED", x, y+48, w, UI.muted, 13)
+	local first = math.max(1, selected-8)
+	for i = first, math.min(first+8, #bag.equipment) do
+		local inst = bag.equipment[i]
+		local def = Equipment.def(inst.id)
+		local worn = p.equipment[def.kind] == inst.instance_id
+		UI.row(def.name .. (worn and "  ·  worn" or ""), x, y+76+(i-first)*32, 280, i == selected,i)
+	end
+	local rx, rw = x+310, w-310
+	UI.label(UI.name(def.kind) .. "  /  " .. def.name, rx, y+48, rw, UI.gold, 17)
+	UI.label(def.desc, rx, y+86, rw)
+	UI.label(def.inspect, rx, y+144, rw, UI.muted)
+	UI.label(("Floor %s · %s\n%s"):format(item.floor or "?", item.region or "Unknown", item.source or ""), rx, y+205, rw)
+	UI.label("Equipped: " .. (current and Equipment.def(current.id).name or "Empty"), rx, y+268, rw, UI.gold)
+	UI.label(comparison,rx,y+314,rw,stats.vitality<p.stats.vitality and UI.ember or UI.sage)
+	UI.label(("%d / %d"):format(selected,#bag.equipment),x,y+376,270,UI.muted,14)
 end
 
 return M

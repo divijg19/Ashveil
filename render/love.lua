@@ -1,254 +1,334 @@
+local UI = require("render.ui")
+local Equipment = require("engine.runtime.equipment")
 local explore = require("render.explore")
 local combat = require("render.combat")
 local transition = require("render.transition")
-local event_view = require("render.event")
-local character_view = require("render.character")
-local inventory_view = require("render.inventory")
-
+local event = require("render.event")
+local character = require("render.character")
+local Pages = require("systems.pages")
+local links = require("render.pages")
+local inventory = require("render.inventory")
+local journal = require("render.journal")
+local Archetypes = require("world.archetypes")
+local Settings = require("core.settings")
+local preparation = require("render.preparation")
+local pause = require("render.pause")
+local g = love.graphics
 local M = {}
 
--- =============================
--- SCENE DISPATCH
--- =============================
+function M.diagnostics(s)
+	local stats = g.getStats()
+	local line = ("%d FPS  /  %.2f ms  /  %d draws  /  %.1f MiB\n%s F%d   %d visible   %d enemies   %d props"):format(
+		love.timer.getFPS(),
+		love.timer.getAverageDelta() * 1000,
+		stats.drawcalls,
+		collectgarbage("count") / 1024,
+		s.scene:get(),
+		s.floor,
+		s.visible_entries,
+		#s.enemies,
+		#s.props
+	)
+	UI.box(14, 78, 376, 78, UI.ink)
+	UI.label(line .. "\nSeed " .. s.seed, 26, 90, 352, UI.sage, 14)
+end
 
-function M.draw(state)
-	if not state.scene then
-		return
+local function header(s, w)
+	local p = s.player
+	g.setColor(UI.ink)
+	g.rectangle("fill", 0, 0, w, 64)
+	UI.label(("FLOOR %02d   /   %s"):format(s.floor, s.current_region.name), 20, 11, w / 2, UI.gold)
+	if s.combat then
+		UI.label("Stance · " .. UI.name(p.stance), 20, 36, w / 2, UI.sage)
+	else
+		UI.label(
+			("Vitality %d / %d     ·     %s"):format(
+				p.stats.vitality,
+				Equipment.effective_max_vitality(p),
+				UI.name(p.stance)
+			),
+			20,
+			36,
+			w / 2
+		)
+		UI.meter(20, 57, math.min(250, w / 3), p.stats.vitality, Equipment.effective_max_vitality(p))
 	end
-
-	-- scene content first
-	if state.scene:is("explore") then
-		explore.draw(state)
-
-	elseif state.scene:is("combat") then
-		local w, h = love.graphics.getWidth(), love.graphics.getHeight()
-		love.graphics.setColor(0.05, 0.05, 0.08, 1)
-		love.graphics.rectangle("fill", 0, 0, w, h)
-		combat.draw(state)
-
-	elseif state.scene:is("event") then
-		explore.draw(state)
-		event_view.draw(state)
-
-	elseif state.scene:is("transition") then
-		explore.draw(state)
-		transition.draw(state)
+	UI.label(
+		("Gold %d     ·     Shards %d"):format(p.gold, p.veil_shards),
+		w / 2,
+		11,
+		w / 2 - 20,
+		UI.text,
+		15,
+		"right"
+	)
+	local status = s.anomaly and UI.name(s.anomaly.type) .. " anomaly" or ""
+	if status == "" and s.scene:is("explore") and s.room then
+		local room = s.room
+		local definition = Archetypes[room.type]
+		status = (room.echo and "Echo · " or "") .. UI.name(room.type)
+		if definition then
+			status = status .. "  /  " .. definition.mood
+		end
 	end
-
-	-- persistent HUD overlays
-	M.draw_top_panel(state)
-	M.draw_bottom_narrative(state)
-	M.draw_bottom_actions(state)
-
-	-- character sheet overlay (topmost)
-	if state.show_character then
-		character_view.draw(state)
+	if s.wound_anomaly_active then
+		status = "Wound  /  Scouting obscured"
 	end
+	UI.label(status, w / 2, 36, w / 2 - 20, (s.wound_anomaly_active or s.anomaly) and UI.ember or UI.sage, 14, "right")
+end
 
-	-- inventory overlay
-	if state.show_inventory then
-		inventory_view.draw(state)
+function M.prompts(s)
+	if s.message_panel:has_active() then
+		return "[Enter / Space / Click] Continue"
+	end
+	if s.scene:is("combat") then
+		return Settings.prompt("[A] Attack     [B] Brace     [S] Scout     [F] Flee     [J] Journal     [Esc] Pause")
+	end
+	if s.scene:is("event") then
+		return "[Up / Down] Select     [Enter / Space] Confirm" .. (s.event.cancel_index and "     [Esc] Leave" or "")
+	end
+	if Settings.hints == "Off" then
+		return "[F1] Help     [Esc] Pause"
+	end
+	local p = s.player
+	local controls = "[WASD] Move   "
+		.. links(p)
+		.. (Pages.gear(p) and "   [P] Prepare" or "")
+		.. (Pages.journal(p) and "   [J] Journal" or "")
+		.. "   [M] Map   [Esc] Pause"
+	return Settings.prompt((controls:gsub("   ", "  ")))
+end
+
+local function context(s)
+	local prompts = {}
+	for _, e in ipairs(s.enemies) do
+		if e.withdrawn then
+			table.insert(prompts, "Pass the retreating foe this turn")
+			break
+		end
+	end
+	local poi = s.nearby_poi and s.nearby_poi.poi
+	if poi then
+		table.insert(prompts, UI.name(s.nearby_poi.type))
+		if poi.interaction and poi.interaction.event_type then
+			table.insert(prompts, "[E] " .. poi.interaction.action)
+		end
+		if poi.inspect then
+			table.insert(prompts, "[F] Inspect")
+		end
+		if s.nearby_count > 1 then
+			table.insert(prompts, "[Tab] Next")
+		end
+	end
+	if (not poi or not poi.inspect) and s.room and s.room.observation and Settings.hints == "On" then
+		table.insert(prompts, "[F] Study the room")
+	end
+	local items = s.player.inventory.consumables
+	if (items.clarity or 0) > 0 and not s.player.clarity then
+		table.insert(prompts, "[3] Clarity")
+	end
+	if (items.salt or 0) > 0 and s.wound_anomaly_active then
+		table.insert(prompts, "[4] Salt")
+	end
+	if s.player.stats.vitality < Equipment.effective_max_vitality(s.player) then
+		if (items.bandage or 0) > 0 then
+			table.insert(prompts, "[1] Bandage × " .. items.bandage)
+		end
+		if (items.ration or 0) > 0 then
+			table.insert(prompts, "[2] Ration × " .. items.ration)
+		end
+	end
+	return Settings.prompt(table.concat(prompts, "    "))
+end
+
+local function footer(s, w, h)
+	local msg = (s.scene:is("explore") or s.message_panel:has_active()) and s.message_panel:current()
+	if s.combat and s.combat.last_result and not s.message_panel:has_active() then
+		msg = { text = s.combat.last_result, alpha = 1 }
+	end
+	local hint = s.scene:is("explore") and not s.message_panel:has_active() and context(s) or ""
+	local prompt = M.prompts(s)
+	local top = h - UI.height(prompt, w - 32, 14) - 27
+	g.setColor(UI.ink)
+	g.rectangle("fill", 0, top, w, h - top)
+	UI.label(prompt, 16, top + 13, w - 32, UI.muted, 14, "center")
+	if hint ~= "" then
+		local height = UI.height(hint, w - 32) + 14
+		top = top - height
+		g.setColor(UI.slate)
+		g.rectangle("fill", 0, top, w, height)
+		UI.label(hint, 16, top + 7, w - 32, UI.gold, 15, "center")
+	end
+	if msg then
+		local width = math.min(w - 64, 820)
+		local font = UI.font()
+		local _, lines = font:getWrap(msg.text, width)
+		local height = #lines * font:getHeight() + 28
+		local x, y = math.floor((w - width) / 2), top - height - 10
+		UI.box(x - 12, y, width + 24, height, UI.ink)
+		UI.label(msg.text, x, y + 14, width, { 0.94, 0.91, 0.84, msg.alpha }, 15, "center")
 	end
 end
 
--- =============================
--- TOP-LEFT CHARACTER PANEL
--- =============================
-
--- stance colors (module-level constant)
-local STANCE_COLORS = {
-	aggressive = { 0.85, 0.55, 0.45, 1 },
-	guarded = { 0.5, 0.7, 0.85, 1 },
-	focused = { 0.85, 0.8, 0.5, 1 },
-}
-
-function M.draw_top_panel(state)
-	local w = love.graphics.getWidth()
-	local p = state.player
-	if not p or not p.stats then
-		return
+local function summary(s)
+	local title = s.at_heart and "Heart Below   /   Descent complete" or "You died in the Veil"
+	local footer = (s.at_heart and "[Enter] Continue     " or "") .. "[T] Same seed     [R] New run     [Esc] Title"
+	local progress = s.progress
+	local stats = ("%d turns · %d encounters · %d victories · %d retreats · %d Scouts"):format(
+		progress.turns,
+		progress.encounters,
+		progress.victories,
+		progress.retreats,
+		progress.scouts
+	)
+	if s.history_error then
+		stats = stats .. "\nChronicle could not be saved."
 	end
-
-	-- solid background (taller for vertical stats + stance)
-	love.graphics.setColor(0.08, 0.08, 0.08, 0.88)
-	love.graphics.rectangle("fill", 8, 8, 155, 108)
-
-	-- subtle edge
-	love.graphics.setColor(0.3, 0.3, 0.3, 0.4)
-	love.graphics.rectangle("line", 8, 8, 155, 108)
-
-	-- floor + vitality
-	love.graphics.setColor(0.85, 0.85, 0.85, 1)
-	love.graphics.print("Floor " .. state.floor, 16, 12)
-	love.graphics.print("Vitality " .. p.stats.vitality, 16, 26)
-
-	-- vertical stats (readability > density)
-	love.graphics.setColor(0.65, 0.65, 0.65, 1)
-	love.graphics.print("STR  " .. p.stats.strength, 16, 42)
-	love.graphics.print("RES  " .. p.stats.resolve, 16, 54)
-	love.graphics.print("PER  " .. p.stats.perception, 16, 66)
-	love.graphics.print("AGI  " .. p.stats.agility, 16, 78)
-
-	-- stance display (color-coded)
-	local sc = STANCE_COLORS[p.stance] or { 0.7, 0.7, 0.65, 1 }
-	love.graphics.setColor(sc)
-	love.graphics.print(p.stance:gsub("^%l", string.upper), 16, 94)
-
-	love.graphics.setColor(1, 1, 1, 1)
-end
-
--- =============================
--- BOTTOM NARRATIVE PANEL
--- =============================
-
-function M.draw_bottom_narrative(state)
-	local panel = state.message_panel
-	if not panel then
-		return
-	end
-
-	local msg = panel.current()
-	if not msg then
-		return
-	end
-
-	local w = love.graphics.getWidth()
-	local h = love.graphics.getHeight()
-
-	local ph = 80
-	local px = 10
-	local py = h - ph - 50
-
-	love.graphics.setColor(0.08, 0.08, 0.08, 0.9)
-	love.graphics.rectangle("fill", px, py, w - 20, ph)
-
-	love.graphics.setColor(0.3, 0.3, 0.3, 0.4)
-	love.graphics.rectangle("line", px, py, w - 20, ph)
-
-	-- message text
-	if msg.text then
-		love.graphics.setColor(0.85, 0.85, 0.85, msg.alpha or 1)
-		love.graphics.printf(
-			msg.text,
-			px + 20,
-			py + 18,
-			w - 60,
-			"center"
+	if UI.compact then
+		local last = s.combat_log[#s.combat_log]
+		return UI.page(
+			title,
+			{
+				{ "Floor " .. s.floor .. " · " .. s.current_region.name .. " · Seed " .. s.seed },
+				{
+					"Gold "
+						.. s.player.gold
+						.. " · Shards "
+						.. s.player.veil_shards
+						.. " · Discoveries "
+						.. #s.player.discovery_log,
+				},
+				{ stats },
+				{
+					s.at_heart and require("engine.runtime.expedition").ending(s.player.discovery_flags)
+						or last and last.text
+						or "",
+				},
+			},
+			footer
 		)
 	end
-
-	-- acknowledgment prompt
-	if msg.is_waiting then
-		love.graphics.setColor(0.6, 0.6, 0.6, (msg.alpha or 1) * 0.7)
-		love.graphics.printf(
-			"[ Enter ]",
-			px + 20,
-			py + ph - 22,
-			w - 60,
-			"center"
-		)
+	local x, y, w = UI.panel(title, footer, 720, 488)
+	UI.label(stats, x, y + 272, w, UI.muted, 14)
+	UI.label(("Floor %d   /   %s"):format(s.floor, s.current_region.name), x, y, w, UI.gold, 19)
+	UI.label(
+		("Gold %d      Veil shards %d      Relics %d"):format(
+			s.player.gold,
+			s.player.veil_shards,
+			require("engine.runtime.relics").count(s.player)
+		),
+		x,
+		y + 50,
+		w
+	)
+	UI.label(("Discoveries %d      Seed %d"):format(#s.player.discovery_log, s.seed), x, y + 84, w, UI.muted)
+	local flags = s.player.discovery_flags
+	if s.at_heart then
+		local ending = require("engine.runtime.expedition").ending(flags)
+		UI.label(ending, x, y + 146, w, UI.sage, 17)
+	elseif #s.combat_log > 0 then
+		local last = s.combat_log[#s.combat_log]
+		UI.label("Last encounter: " .. UI.name(last.title) .. "\n" .. last.text, x, y + 146, w, UI.muted)
 	end
-
-	love.graphics.setColor(1, 1, 1, 1)
 end
 
--- =============================
--- BOTTOM ACTION BAR
--- =============================
-
-function M.draw_bottom_actions(state)
-	local w = love.graphics.getWidth()
-	local h = love.graphics.getHeight()
-
-	if not state.scene then
-		return
+local function overlay(s, focus)
+	if focus == "summary" then
+		return summary(s)
 	end
-
-	local py = h - 42
-
-	-- background strip
-	love.graphics.setColor(0.08, 0.08, 0.08, 0.85)
-	love.graphics.rectangle("fill", 0, py, w, 42)
-
-	love.graphics.setColor(0.3, 0.3, 0.3, 0.3)
-	love.graphics.rectangle("line", 0, py, w, 42)
-
-	-- consumable counts
-	local bandage_count = 0
-	local ration_count = 0
-	if state.player
-		and state.player.inventory
-		and state.player.inventory.consumables
-	then
-		bandage_count = state.player.inventory.consumables.bandage or 0
-		ration_count = state.player.inventory.consumables.ration or 0
+	if focus == "preparation" then
+		return preparation.draw(s)
 	end
-
-	-- context-sensitive prompts
-	local left = 20
-	local spacing = state.scene:is("combat") and 130 or 150
-
-	if state.scene:is("explore") or state.scene:is("event") then
-		love.graphics.setColor(0.7, 0.7, 0.7, 1)
-
-		local poi = state.nearby_poi
-		if poi and poi.poi then
-			local action = (poi.poi.interaction or {}).action or "Interact"
-			love.graphics.print("[E] " .. action, left, py + 12)
-			left = left + spacing
-
-			if poi.poi.inspect then
-				love.graphics.print("[F] Inspect", left, py + 12)
-				left = left + spacing
-			end
-		end
-
-		love.graphics.print("[C] Character", left, py + 12)
-		left = left + spacing
-
-		-- consumables
-		if bandage_count > 0 then
-			love.graphics.setColor(0.7, 0.7, 0.7, 1)
-			love.graphics.print("[1] Bandage x" .. bandage_count, left, py + 12)
-			left = left + spacing
-		end
-		if ration_count > 0 then
-			love.graphics.setColor(0.7, 0.7, 0.7, 1)
-			love.graphics.print("[2] Ration x" .. ration_count, left, py + 12)
-			left = left + spacing
-		end
-
-		love.graphics.setColor(0.7, 0.7, 0.7, 1)
-		love.graphics.print("ESC Menu", left, py + 12)
-
-	elseif state.scene:is("combat") then
-		love.graphics.setColor(0.7, 0.7, 0.7, 1)
-		love.graphics.print("[A] Attack", left, py + 12)
-		left = left + spacing
-		love.graphics.print("[B] Brace", left, py + 12)
-		left = left + spacing
-		love.graphics.print("[S] Scout", left, py + 12)
-		left = left + spacing
-		love.graphics.print("[F] Flee", left, py + 12)
-		left = left + spacing
-
-		-- consumables
-		if bandage_count > 0 then
-			love.graphics.setColor(0.7, 0.7, 0.7, 1)
-			love.graphics.print("[1] Bandage x" .. bandage_count, left, py + 12)
-			left = left + spacing
-		end
-		if ration_count > 0 then
-			love.graphics.setColor(0.7, 0.7, 0.7, 1)
-			love.graphics.print("[2] Ration x" .. ration_count, left, py + 12)
-			left = left + spacing
-		end
-
-		love.graphics.setColor(0.7, 0.7, 0.7, 1)
-		love.graphics.print("ESC", left, py + 12)
+	if focus == "inventory" or focus == "equipment" then
+		return inventory.draw(s)
 	end
+	if focus == "journal" then
+		return journal.draw(s)
+	end
+	if focus == "character" then
+		return character.draw(s)
+	end
+	if focus == "pause" then
+		return pause.draw(s)
+	end
+	local w, h = UI.dimensions()
+	if focus == "message" and UI.compact then
+		return UI.page(s.current_region.name, { { s.message_panel:current().text } }, "PgUp / PgDn · [Enter] Continue")
+	end
+	if UI.compact and focus == "explore" then
+		local p = s.player
+		g.setColor(UI.ink)
+		g.rectangle("fill", 0, 0, w, 56)
+		UI.label(
+			("F%d · %s     Vitality %d/%d"):format(
+				s.floor,
+				s.current_region.name,
+				p.stats.vitality,
+				Equipment.effective_max_vitality(p)
+			),
+			12,
+			6,
+			w - 24,
+			UI.gold,
+			14
+		)
+		UI.label(
+			UI.name(p.stance)
+				.. "  ·  "
+				.. (
+					s.wound_anomaly_active and "Wound"
+					or s.anomaly and UI.name(s.anomaly.type)
+					or "Gold " .. p.gold .. " / Shards " .. p.veil_shards
+				),
+			12,
+			29,
+			w - 24,
+			UI.sage,
+			14
+		)
+		local msg = s.message_panel:current()
+		local hint = context(s)
+		if Settings.hints == "On" then
+			local choices = links(p) .. (Pages.journal(p) and "   [J] Journal" or "") .. "   [M] Map"
+			hint = (hint ~= "" and hint .. "\n" or "") .. Settings.prompt(choices)
+		elseif hint == "" then
+			hint = "[F1] Help   [Esc] Pause"
+		end
+		if msg then
+			hint = msg.text .. "\n" .. hint
+		end
+		local height = UI.height(hint, w - 24, 14) + 16
+		g.setColor(UI.ink)
+		g.rectangle("fill", 0, h - height, w, height)
+		return UI.label(hint, 12, h - height + 8, w - 24, UI.text, 14, "center")
+	end
+	if s.scene:is("combat") then
+		if combat.draw(s) then
+			return
+		end
+	else
+		if s.scene:is("event") and event.draw(s) then
+			return
+		end
+	end
+	header(s, w)
+	footer(s, w, h)
+end
 
-	love.graphics.setColor(1, 1, 1, 1)
+function M.draw(s, focus, diagnostics)
+	if focus == "transition" then
+		explore.draw(s)
+		return transition.draw(s)
+	end
+	if focus == "explore" or focus == "event" or (focus == "message" and not s.scene:is("combat")) then
+		explore.draw(s)
+	end
+	UI.begin(focus)
+	overlay(s, focus)
+	if diagnostics then
+		M.diagnostics(s)
+	end
+	UI.finish()
 end
 
 return M

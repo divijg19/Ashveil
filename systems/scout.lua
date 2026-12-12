@@ -3,6 +3,12 @@ local Knowledge = require("systems.knowledge")
 local M = {}
 
 local SCOUT_TIERS = {
+	penitent = {glimpse="It whispers.",read="The words follow a rhythm.",
+		understand="The silence is a warning.",insight="Watch for a heavy strike after a guard."},
+	husk = {glimpse="A shell of dry clay.",read="It watches your hands.",
+		understand="It anticipates repetition.",insight="Two attacks in a row teach it to defend."},
+	keeper = {glimpse="You see yourself.",read="Your shadow moves twice.",
+		understand="It responds to your posture.",insight="Brace invites recovery. Scout invites a strike."},
 	brute = {
 		glimpse = "The creature seems poised for violence.",
 		read = "You notice tension concentrated in its stance.",
@@ -31,7 +37,7 @@ local SCOUT_TIERS = {
 		glimpse = "The Sentinel's form shifts like memory.",
 		read = "You notice echoes of older battles in its stance.",
 		understand = "It mirrors past conflicts in its movements.",
-		insight = "You recall Sentinals draw on forgotten strength.",
+		insight = "You recall Sentinels draw on forgotten strength.",
 	},
 }
 
@@ -62,7 +68,6 @@ function M.resolve(combat, player, roll_level)
 			local key = facts[1]
 			Knowledge.discover(player, arch, key)
 			new_fact_text = Knowledge.fact_text(arch, key)
-			msg = msg .. " You observe: " .. new_fact_text
 		end
 	end
 

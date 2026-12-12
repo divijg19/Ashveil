@@ -10,6 +10,7 @@ local map = {
 	s = "scout",
 
 	f = "flee",
+	j = "journal",
 
 	escape = "pause",
 }

@@ -1,64 +1,45 @@
+local UI = require("render.ui")
 local M = {}
 
 function M.draw(state)
 	local ev = state.event
-	if not ev then
-		return
+	local w, h = UI.dimensions()
+	local width = math.min(w-80, 760)
+	local message = ev.message
+	if ev.trial and ev.trial.mode=="input" then
+		message=message.."   "..ev.trial.step.." / "..#ev.trial.sequence
 	end
-
-	local w = love.graphics.getWidth()
-	local h = love.graphics.getHeight()
-
-	local panel_w = math.min(500, w - 120)
-	local px = (w - panel_w) / 2
-	local py = math.max(100, (h - 260) / 2)
-
-	-- panel backing
-	love.graphics.setColor(0.08, 0.08, 0.08, 0.92)
-	love.graphics.rectangle("fill", px, py, panel_w, 220)
-
-	love.graphics.setColor(0.3, 0.3, 0.3, 0.4)
-	love.graphics.rectangle("line", px, py, panel_w, 220)
-
-	-- event message
-	love.graphics.setColor(0.85, 0.85, 0.85, 1)
-	love.graphics.printf(
-		ev.message,
-		px + 20,
-		py + 16,
-		panel_w - 40,
-		"center"
-	)
-
-	-- "Choose:" header
-	love.graphics.setColor(0.55, 0.55, 0.55, 0.7)
-	love.graphics.printf(
-		"Choose:",
-		px + 20,
-		py + 60,
-		panel_w - 40,
-		"center"
-	)
-
-	-- options
-	local option_start_y = py + 85
-
-	local options = ev.options or {}
-	for i, opt in ipairs(options) do
-		local y = option_start_y + (i - 1) * 30
-
-		if ev.selection == i then
-			love.graphics.setColor(1, 1, 1, 1)
-			love.graphics.print(">", px + 20, y)
-			love.graphics.setColor(0.9, 0.9, 0.8, 1)
-		else
-			love.graphics.setColor(0.65, 0.65, 0.65, 0.7)
-		end
-
-		love.graphics.print(opt, px + 36, y)
+	if ev.type=="waystation" or ev.type=="outfitter" or ev.type=="wound_font" then
+		message=message..("\nAvailable: %d gold · %d shards"):format(state.player.gold,state.player.veil_shards)
 	end
-
-	love.graphics.setColor(1, 1, 1, 1)
+	if ev.trial and ev.trial.mode ~= "observe" and require("core.settings").assist == "On" then
+		local sequence = {}
+		for _, id in ipairs(ev.trial.sequence) do sequence[#sequence+1] = ev.options[id] or "" end
+		if #ev.options == 4 then message = message.."\n"..table.concat(sequence," · ") end
+	end
+	local head = 68 + UI.height(message,width-60,17)
+	local rows = {{message,color=UI.sage}}
+	local heights, height = {}, head+22
+	for i,option in ipairs(ev.options) do
+		if ev.type == "shrine_altar" and state.player.blessing_doubled then option = option:gsub("%+1","+2") end
+		rows[i+1] = {option,key=i,selected=ev.selection==i}
+		heights[i] = math.max(30,UI.height(">  "..option,width-64)+12)
+		height = height + heights[i]+6
+	end
+	if UI.compact or height > h-140 then
+		UI.page(UI.name(ev.type),rows,"[Up / Down] Select · [Enter] Confirm"..(ev.cancel_index and " · [Esc] Leave" or ""))
+		return true
+	end
+	local x, y = math.floor((w-width)/2), math.floor((h-height)/2)
+	love.graphics.setColor(0, 0, 0, 0.68)
+	love.graphics.rectangle("fill", 0, 0, w, h)
+	UI.box(x, y, width, height)
+	UI.label(UI.name(ev.type), x+30, y+17, width-60, UI.gold, 14)
+	UI.label(message, x+30, y+46, width-60, UI.text, 17)
+	for i in ipairs(ev.options) do
+		UI.row(rows[i+1][1], x+24, y+head, width-48, ev.selection == i, i, heights[i])
+		head = head+heights[i]+6
+	end
 end
 
 return M

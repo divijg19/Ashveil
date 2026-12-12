@@ -3,6 +3,18 @@ local M = {}
 local MASTERY_ENCOUNTERS = 10
 
 local ARCHETYPE_FACTS = {
+	penitent = {
+		guard={text="Frequently guards instead of attacking."},
+		answer={text="A guard is always followed by a heavy strike."},
+	},
+	husk = {
+		repeat_attack={text="Two consecutive attacks provoke a guard."},
+		preference={text="Prefers ordinary strikes."},
+	},
+	keeper = {
+		mirror={text="Answers a brace with recovery."},
+		study={text="Answers Scout with an ordinary strike."},
+	},
 	brute = {
 		favors_heavy = { text = "Favors heavy, powerful strikes.", discovered = false },
 		recovers_wounded = { text = "Becomes more defensive when wounded.", discovered = false },
@@ -31,19 +43,16 @@ local ARCHETYPE_FACTS = {
 }
 
 function M.init(player)
-	player.knowledge = {}
+	player.knowledge = player.knowledge or {}
 	for arch, facts in pairs(ARCHETYPE_FACTS) do
-		player.knowledge[arch] = {
-			encounters = 0,
-			facts = {},
-		}
+		local entry = player.knowledge[arch] or {encounters=0,facts={},recognized_tier="unknown"}
+		player.knowledge[arch] = entry
 		for key, fact in pairs(facts) do
-			player.knowledge[arch].facts[key] = {
+			entry.facts[key] = {
 				text = fact.text,
-				discovered = false,
+				discovered = entry.facts[key] and entry.facts[key].discovered or false,
 			}
 		end
-		player.knowledge[arch].recognized_tier = "unknown"
 	end
 end
 
@@ -75,6 +84,7 @@ function M.undiscovered_facts(player, archetype)
 			table.insert(result, key)
 		end
 	end
+	table.sort(result)
 	return result
 end
 

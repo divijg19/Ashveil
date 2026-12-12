@@ -1,5 +1,5 @@
-local Dungeon = require("Engine.world.dungeon")
-local EchoMemory = require("Engine.runtime.echo_memory")
+local Dungeon = require("engine.world.dungeon")
+local EchoMemory = require("engine.runtime.echo_memory")
 local M = {}
 
 local WALL = "#"
@@ -465,6 +465,7 @@ function M.create(
 			)
 
 		room.type = room_type
+		room.echo = recalled ~= nil and recalled.type == room_type
 
 		-- overlap rejection
 		local failed = false

@@ -1,4 +1,4 @@
-local Entities = require("Engine.runtime.entities")
+local Entities = require("engine.runtime.entities")
 
 local M = {}
 
@@ -19,7 +19,7 @@ local ARCHETYPE_RULES = {
 	},
 }
 
-function M.select_intent(archetype, hp, max_hp, variant_tendency)
+function M.select_intent(rng,archetype, hp, max_hp, variant_tendency)
 	local def = Entities.archetype_def(archetype)
 	if not def then
 		return "attack"
@@ -71,7 +71,7 @@ function M.select_intent(archetype, hp, max_hp, variant_tendency)
 		total = total + w
 	end
 
-	local roll = love.math.random() * total
+	local roll = rng:random() * total
 	local cumulative = 0
 
 	for _, intent in ipairs(INTENTS) do
