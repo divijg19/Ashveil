@@ -2,7 +2,6 @@ local M = {}
 
 local map = {
 	escape = "resume",
-	q = "quit",
 }
 
 function M.get_action(key)

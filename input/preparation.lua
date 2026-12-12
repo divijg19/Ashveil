@@ -1,10 +1,11 @@
 local M = {}
 
 function M.get_action(key)
+	if key == "r" then return "reset" end
 	if key == "escape" then
 		return "close"
 	end
-	if key == "return" or key == " " then
+	if key == "return" or key == "space" then
 		return "confirm"
 	end
 	if key == "up" then

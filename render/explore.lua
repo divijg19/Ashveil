@@ -1,8 +1,9 @@
 local Queue =
-	require("Engine.render.queue")
+	require("engine.render.queue")
 
 local Iso =
-	require("Engine.render.isometric")
+	require("engine.render.isometric")
+local UI = require("render.ui")
 
 local M = {}
 
@@ -11,17 +12,15 @@ local HALF_TILE_H = Iso.TILE_HEIGHT / 2
 
 local _cam_sx, _cam_sy, _cx, _cy, _sw, _sh
 
-local sort_by_depth = function(a, b)
-	return a.depth < b.depth
-end
 
 local function world_to_camera(x, y)
 	local sx, sy = Iso.to_screen(x, y)
 	return sx - _cam_sx + _cx, sy - _cam_sy + _cy
 end
 
-local function draw_floor(x, y)
+local function draw_floor(x, y, color)
 	local sx, sy = world_to_camera(x, y)
+	love.graphics.setColor(color)
 
 	love.graphics.polygon(
 		"line",
@@ -34,6 +33,7 @@ end
 
 local function draw_wall(x, y)
 	local sx, sy = world_to_camera(x, y)
+	love.graphics.setColor(0.15, 0.16, 0.19)
 
 	love.graphics.polygon(
 		"fill",
@@ -45,6 +45,13 @@ local function draw_wall(x, y)
 end
 
 local PROP_RENDERERS = {
+	corpse = function(sx, sy, prop)
+		if prop.state == "resolved" then return end
+		love.graphics.setColor(0.95, 0.76, 0.42)
+		love.graphics.rectangle("line", sx - 7, sy - 7, 14, 10)
+		love.graphics.line(sx - 7, sy - 4, sx + 7, sy - 4)
+		love.graphics.rectangle("fill", sx - 1, sy - 5, 3, 5)
+	end,
 	pillar = function(sx, sy)
 		love.graphics.rectangle("fill", sx - 6, sy - 18, 12, 24)
 	end,
@@ -161,25 +168,41 @@ local PROP_RENDERERS = {
 -- Main Draw
 -- ========================================
 
+local tones = {
+	[1] = {0.32, 0.34, 0.37},
+	[5] = {0.52, 0.39, 0.24},
+	[6] = {0.28, 0.36, 0.39},
+	[10] = {0.38, 0.50, 0.47},
+	[11] = {0.38, 0.33, 0.44},
+	[15] = {0.54, 0.25, 0.24},
+	[16] = {0.32, 0.30, 0.42},
+	[20] = {0.56, 0.44, 0.33},
+	[21] = {0.28, 0.31, 0.38},
+}
+
 function M.draw(state)
-	love.graphics.setColor(1, 1, 1, 1)
+	love.graphics.clear(UI.ink)
 
 	_cam_sx, _cam_sy = Iso.to_screen(
 		state.camera.x, state.camera.y
 	)
-	_sw = love.graphics.getWidth()
-	_sh = love.graphics.getHeight()
+	local zoom = require("core.settings").zoom / 100
+	love.graphics.push()
+	love.graphics.scale(zoom)
+	_sw = love.graphics.getWidth()/zoom
+	_sh = love.graphics.getHeight()/zoom
 	_cx = _sw / 2
 	_cy = _sh / 3
 
-	local queue = Queue.build(state)
+	local queue = Queue.build(state, _sw, _sh)
+	local floorColor = tones[state.current_region.floor] or tones[1]
 
-	table.sort(queue, sort_by_depth)
+	state.visible_entries = #queue
 
 	-- render
 	for _, item in ipairs(queue) do
 		if item.type == "floor" then
-			draw_floor(item.x, item.y)
+			draw_floor(item.x, item.y, floorColor)
 
 		elseif item.type == "wall" then
 			draw_wall(item.x, item.y)
@@ -195,6 +218,9 @@ function M.draw(state)
 				PROP_RENDERERS[
 					item.prop.type
 				]
+			local poi = item.prop.poi
+			local active = poi and poi.state == "active"
+			love.graphics.setColor(active and UI.gold or UI.muted)
 			if render_fn then
 				render_fn(
 					sx,
@@ -203,9 +229,14 @@ function M.draw(state)
 				)
 			end
 
-			love.graphics.setColor(
-				1, 1, 1, 1
-			)
+			if active and not render_fn then
+				love.graphics.polygon("line",sx,sy-12,sx+11,sy,sx,sy+12,sx-11,sy)
+				love.graphics.print("?",sx-4,sy-8)
+			end
+			if active and item.prop == state.nearby_poi then
+				love.graphics.setColor(UI.gold)
+				love.graphics.circle("line", sx, sy, 17)
+			end
 
 		elseif item.type == "exit" then
 			local sx, sy =
@@ -214,6 +245,7 @@ function M.draw(state)
 					item.y
 				)
 
+			love.graphics.setColor(UI.gold)
 			love.graphics.circle(
 				"line",
 				sx,
@@ -234,11 +266,20 @@ function M.draw(state)
 					item.y
 				)
 
-			love.graphics.print(
-				"E",
-				sx - 4,
-				sy
-			)
+			love.graphics.setColor(item.prop.withdrawn and UI.muted or UI.ember)
+			local arch = item.prop.archetype
+			if arch=="keeper" or arch=="sentinel" then
+				love.graphics.polygon("fill",sx-12,sy-12,sx,sy-5,sx+12,sy-12,sx+9,sy+10,sx-9,sy+10)
+			elseif arch=="watcher" or arch=="penitent" then
+				love.graphics.ellipse("fill",sx,sy,12,8)
+			elseif arch=="brute" or arch=="husk" then
+				love.graphics.rectangle("fill",sx-9,sy-10,18,19,3)
+			else
+				love.graphics.polygon("fill", sx, sy-10, sx+9, sy+8, sx-9, sy+8)
+			end
+			if item.prop.variant then love.graphics.circle("line",sx,sy,15) end
+			love.graphics.setColor(UI.ink)
+			love.graphics.print(item.prop.withdrawn and "-" or "!", sx-2, sy-6)
 
 		elseif item.type == "player" then
 			local sx, sy =
@@ -247,11 +288,10 @@ function M.draw(state)
 					item.y
 				)
 
-			love.graphics.print(
-				"@",
-				sx - 4,
-				sy
-			)
+			love.graphics.setColor(UI.sage)
+			love.graphics.circle("fill", sx, sy, 11)
+			love.graphics.setColor(UI.ink)
+			love.graphics.print("@", sx-6, sy-7)
 		end
 	end
 
@@ -275,19 +315,9 @@ function M.draw(state)
 		end
 	end
 
-	-- game over overlay
-	if state.is_game_over then
-		love.graphics.setColor(0.75, 0.75, 0.75, 0.85)
-		love.graphics.printf(
-			"You died in the Veil.",
-			0,
-			_sh / 2 - 20,
-			_sw,
-			"center"
-		)
-	end
 
 	love.graphics.setColor(1, 1, 1, 1)
+	love.graphics.pop()
 end
 
 return M

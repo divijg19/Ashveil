@@ -1,5 +1,4 @@
--- Enemy AI: moves enemies toward the player during world_tick.
--- When an enemy reaches the player tile, triggers a full combat encounter.
+-- Enemies wander one tile per world turn. Only the player can use stairs.
 
 local movement = require("systems.movement")
 
@@ -19,7 +18,7 @@ function M.enemy_turn(game, e)
 		return
 	end
 
-	if game:get_enemy_at(nx, ny) then
+	if (nx == game.exit.x and ny == game.exit.y) or game:get_enemy_at(nx, ny) then
 		return
 	end
 

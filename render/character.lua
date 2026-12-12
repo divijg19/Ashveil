@@ -1,300 +1,114 @@
-local Relics = require("Engine.runtime.relics")
-local Artifacts = require("Engine.runtime.artifacts")
-
-local STANCES = {"guarded", "aggressive", "focused"}
-local STANCE_LABELS = {
-	guarded = "Guarded     (-1 damage taken)",
-	aggressive = "Aggressive  (+1 dealt, +1 taken)",
-	focused = "Focused     (+3 Scout)",
-}
-
-local BLESSING_SHORT = {
-	["Blessing of Ash"] = "RES",
-	["Blessing of Sight"] = "PER",
-	["Blessing of Might"] = "STR",
-	["Blessing of Discovery"] = "DISC",
-}
-
-local KEY_ITEM_LABELS = {
-	veil_shard = "Veil Shard",
-	echo_key = "Echo Key",
-	seal_fragment = "Seal Fragment",
-	ash_mark = "Mark of Ash",
-}
-
-local DISCOVERY_LABELS = {
-	fallen_explorer = "Fallen Explorer",
-	torn_satchel = "Torn Satchel",
-	pilgrim_pack = "Pilgrim Pack",
-	hidden_cache = "Hidden Cache",
-	hidden_cache_scout = "Scout Cache",
-	forgotten_shrine = "Forgotten Shrine",
-	crypt_sarcophagus = "Sarcophagus",
-	ruin_debris = "Rubble",
-	ruin_statue = "Statue",
-	side_door = "Side Door",
-	shrine_altar = "Shrine Altar",
-	shrine_seal = "Shrine Seal",
-	shrine_reliquary = "Reliquary",
-	hidden_passage = "Hidden Passage",
-	hall_brazier = "Brazier",
-	arena_challenge = "Arena",
-	arena_trial = "Trial",
-	crypt_tomb = "Tomb",
-	watcher_remains = "Watcher Remains",
-	charred_remains = "Charred Remains",
-}
-
+local UI = require("render.ui")
+local Preparation = require("systems.preparation")
+local Rewards = require("engine.runtime.rewards")
+local links = require("render.pages")
+local Pages = require("systems.pages")
 local M = {}
 
-function M.draw(state)
-	local w = love.graphics.getWidth()
-	local h = love.graphics.getHeight()
-	local p = state.player
-	if not p then
-		return
-	end
-
-	-- backdrop
-	love.graphics.setColor(0, 0, 0, 0.85)
-	love.graphics.rectangle("fill", 0, 0, w, h)
-
-	-- panel
-	local pw = 360
-	local ph = h - 80
-	local px = (w - pw) / 2
-	local py = 40
-
-	love.graphics.setColor(0.15, 0.15, 0.15, 1)
-	love.graphics.rectangle("fill", px, py, pw, ph)
-	love.graphics.setColor(0.4, 0.4, 0.4, 1)
-	love.graphics.rectangle("line", px, py, pw, ph)
-
-	local cx = px + 20
-	local lcx = cx
-	local rcx = px + 190
-	local line_h = 20
-
-	-- title
-	love.graphics.setColor(0.9, 0.9, 0.9, 1)
-	love.graphics.print("=== CHARACTER ===", lcx, py + 20)
-
-	local lcy = py + 50
-	local rcy = py + 50
-
-	-- ============================
-	-- LEFT COLUMN — Character
-	-- ============================
-
-	love.graphics.setColor(0.9, 0.9, 0.9, 1)
-	love.graphics.print("-- Character --", lcx, lcy)
-	lcy = lcy + line_h
-
-	-- stats
-	love.graphics.setColor(0.75, 0.75, 0.75, 1)
-	love.graphics.print("Vitality: " .. p.stats.vitality, lcx, lcy)
-	lcy = lcy + line_h
-	love.graphics.print("Strength:  " .. p.stats.strength, lcx, lcy)
-	lcy = lcy + line_h
-	love.graphics.print("Resolve:   " .. p.stats.resolve, lcx, lcy)
-	lcy = lcy + line_h
-	love.graphics.print("Perception: " .. p.stats.perception, lcx, lcy)
-	lcy = lcy + line_h
-	love.graphics.print("Agility:    " .. p.stats.agility, lcx, lcy)
-	lcy = lcy + line_h + 8
-
-	-- blessings (aggregated)
-	love.graphics.setColor(0.9, 0.9, 0.9, 1)
-	love.graphics.print("-- Blessings --", lcx, lcy)
-	lcy = lcy + line_h
-
-	if not p.blessings or #p.blessings == 0 then
-		love.graphics.setColor(0.5, 0.5, 0.5, 1)
-		love.graphics.print("(none)", lcx, lcy)
-		lcy = lcy + line_h
-	else
-		local counts = {}
-		for _, name in ipairs(p.blessings) do
-			counts[name] = (counts[name] or 0) + 1
-		end
-		love.graphics.setColor(0.75, 0.75, 0.75, 1)
-		for name, count in pairs(counts) do
-			local short = BLESSING_SHORT[name] or name
-			if count > 1 then
-				love.graphics.print(short .. " x" .. count, lcx, lcy)
-			else
-				love.graphics.print(short, lcx, lcy)
+local function overview(s,p,d)
+	local stats=p.stats
+	local rows=not UI.compact and {} or {
+		{("Vitality %d / %d    ·    %s stance"):format(stats.vitality,d.vitality,UI.name(p.stance)),color=UI.sage,size=17},
+		{Preparation.descriptions[p.stance]},
+		{"ATTRIBUTES",color=UI.gold,size=13},
+		{("Strength %d      Resolve %d      Perception %d"):format(stats.strength,stats.resolve,stats.perception)},
+		{"COMBAT",color=UI.gold,size=13},
+		{("Attack %d      Scout %+d      Variant damage %+d"):format(d.attack,d.scout,d.variant)},
+		{("Veil Affinity %+d      Gold bonus %d%%"):format(d.veil,d.gold)},
+	}
+	if p.clarity then rows[#rows+1]={"Clarity · +4 on the next unobscured Scout.",color=UI.sage} end
+	if p.buff_doubled then rows[#rows+1]={"Brazier · Next Vitality reward doubled this floor.",color=UI.sage} end
+	if s.wound_anomaly_active then rows[#rows+1]={"Wound · Scout obscured.",color=UI.ember} end
+	if #p.blessings>0 then
+		rows[#rows+1]={"BLESSINGS",color=UI.gold,size=13}
+		local counts={}
+		for _,name in ipairs(p.blessings) do
+			if not counts[name] then
+				counts[name]={count=0}
+				rows[#rows+1]=counts[name]
 			end
-			lcy = lcy + line_h
+			local row=counts[name]
+			row.count=row.count+1
+			row[1]=name.." × "..row.count
 		end
 	end
+	return rows
+end
 
-	lcy = lcy + 8
-
-	-- stance selector
-	love.graphics.setColor(0.9, 0.9, 0.9, 1)
-	love.graphics.print("-- Stance --", lcx, lcy)
-	lcy = lcy + line_h
-
-	local sheet = state.character_sheet
-	local sel = sheet and sheet.selection or 1
-
-	for i, s in ipairs(STANCES) do
-		local label = STANCE_LABELS[s]
-		local is_selected = p.stance == s
-		local is_highlighted = sel == i
-
-		if is_highlighted then
-			love.graphics.setColor(1, 1, 1, 1)
-			love.graphics.print(">", lcx, lcy)
-			love.graphics.setColor(0.9, 0.9, 0.7, 1)
-		elseif is_selected then
-			love.graphics.setColor(0.7, 0.9, 0.7, 1)
-			love.graphics.print("*", lcx, lcy)
-		else
-			love.graphics.setColor(0.6, 0.6, 0.6, 1)
-		end
-
-		love.graphics.print(label, lcx + 16, lcy)
-		lcy = lcy + line_h
+local function stances(s,p)
+	local rows={}
+	for i,id in ipairs(Preparation.stances) do
+		rows[i]={UI.name(id)..(p.stance==id and " · active" or "").."\n"..Preparation.descriptions[id],
+			key=i,selected=i==s.character_sheet.selection}
 	end
+	return rows
+end
 
-	lcy = lcy + 8
+local function details(_,p,d)
+	local mods,stats=p.equipment_mods,p.stats
+	local function breakdown(name,value,base,label,gear)
+		return ("%s %d    ·    %s %d    Gear %+d    Stance %+d"):format(name,value,label,base,gear,value-base-gear)
+	end
+	return {
+		{breakdown("Attack",d.attack,stats.strength,"Strength",mods.attack),color=UI.sage},
+		{breakdown("Scout",d.scout,stats.perception,"Perception",mods.scout),color=UI.sage},
+		{("Max Vitality %d    ·    Base %d    Gear %+d"):format(d.vitality,p.base_max_vitality,mods.vitality)},
+		{("Resolve %d    ·    Tomb ambush risk %d%% before special discoveries."):format(stats.resolve,Rewards.ambush_chance(p))},
+		{("Veil Affinity %+d    ·    Shards per solved seal: %d"):format(d.veil,1+d.veil)},
+	}
+end
 
-	-- ============================
-	-- RIGHT COLUMN — Discoveries
-	-- ============================
-
-	love.graphics.setColor(0.9, 0.9, 0.9, 1)
-	love.graphics.print("-- Discoveries --", rcx, rcy)
-	rcy = rcy + line_h
-
-	-- relics (compact: name only)
-	local relic_count = Relics.count(p)
-	if relic_count == 0 then
-		love.graphics.setColor(0.5, 0.5, 0.5, 1)
-		love.graphics.print("(none)", rcx, rcy)
-		rcy = rcy + line_h
-	else
-		love.graphics.setColor(0.75, 0.75, 0.75, 1)
-		local shown = 0
-		local max_shown = 8
-		for id in pairs(p.relics or {}) do
-			if shown >= max_shown then
-				break
-			end
-			local def = Relics.def(id)
-			if def then
-				if def.symbol then
-					love.graphics.print(def.symbol, rcx, rcy)
-					love.graphics.print(def.name, rcx + 16, rcy)
-				else
-					love.graphics.print(def.name, rcx, rcy)
-				end
-				rcy = rcy + line_h
-				shown = shown + 1
-			end
-		end
-		if relic_count > max_shown then
-			love.graphics.setColor(0.5, 0.5, 0.5, 1)
-			love.graphics.print("+" .. (relic_count - max_shown) .. " more...", rcx, rcy)
-			rcy = rcy + line_h
+local function dashboard(p,d,x,y,w)
+	local col=math.floor((w-16)/2)
+	local right=x+col+16
+	UI.box(x,y,col,126)
+	UI.box(right,y,col,126)
+	UI.label("VITALITY",x+18,y+16,col-36,UI.muted,13)
+	UI.label(p.stats.vitality.." / "..d.vitality,x+18,y+40,col-36,UI.sage,24)
+	UI.health(x+18,y+88,col-36,p.stats.vitality,d.vitality,UI.sage)
+	UI.label("ACTIVE STANCE",right+18,y+16,col-36,UI.muted,13)
+	UI.label(UI.name(p.stance),right+18,y+40,col-36,UI.gold,20)
+	UI.label(Preparation.descriptions[p.stance],right+18,y+74,col-36,UI.text,14)
+	y=y+142
+	local function column(left,title,items)
+		UI.box(left,y,col,178)
+		UI.label(title,left+18,y+16,col-36,UI.muted,13)
+		for i,item in ipairs(items) do
+			local top=y+46+(i-1)*30
+			UI.label(item[1],left+18,top,col-116)
+			UI.label(tostring(item[2]),left+col-94,top,76,UI.sage,15,"right")
 		end
 	end
+	column(x,"ATTRIBUTES",{{"Strength",p.stats.strength},{"Resolve",p.stats.resolve},
+		{"Perception",p.stats.perception},{"Veil Affinity",d.veil}})
+	column(right,"EFFECTIVE STATS",{{"Attack",d.attack},{"Scout",("%+d"):format(d.scout)},
+		{"Variant damage",("%+d"):format(d.variant)},{"Gold",d.gold.."%"}})
+	return 334
+end
 
-	rcy = rcy + 4
-
-	-- artifacts (one-line with provenance)
-	love.graphics.setColor(0.9, 0.9, 0.9, 1)
-	love.graphics.print("-- Artifacts --", rcx, rcy)
-	rcy = rcy + line_h
-
-	local artifact_count = Artifacts.count(p)
-	if artifact_count == 0 then
-		love.graphics.setColor(0.5, 0.5, 0.5, 1)
-		love.graphics.print("(none)", rcx, rcy)
-		rcy = rcy + line_h
-	else
-		for id, meta in Artifacts.each(p) do
-			local def = Artifacts.def(id)
-			if def then
-				love.graphics.setColor(0.75, 0.75, 0.75, 1)
-				love.graphics.print(def.name, rcx, rcy)
-				rcy = rcy + line_h
-
-				if meta and meta.legacy then
-					love.graphics.setColor(0.5, 0.5, 0.5, 0.7)
-					love.graphics.print("Before Records", rcx + 8, rcy)
-					rcy = rcy + line_h
-				elseif meta and meta.floor then
-					love.graphics.setColor(0.5, 0.5, 0.5, 0.7)
-					local prov = "F" .. meta.floor .. "  " .. (meta.region or "Unknown")
-					if meta.source then
-						prov = prov .. "  " .. meta.source
-					end
-					love.graphics.print(prov, rcx + 8, rcy)
-					rcy = rcy + line_h
-				end
-			end
+local sections={overview,stances,details}
+function M.draw(s)
+	local p,section=s.player,s.character_sheet.section
+	local names=Pages.sections
+	local derived=Preparation.stats(p)
+	local rows=sections[section](s,p,derived)
+	local wide=section==1 and not UI.compact
+	local function tabs(x,y,w)
+		local width=math.floor(w/#names)
+		for i,name in ipairs(names) do
+			local left=x+(i-1)*width
+			UI.hit(left,y,width,30,"section"..i)
+			UI.label(name,left,y+3,width,section==i and UI.gold or UI.muted,14,"center")
+			love.graphics.setColor(section==i and UI.gold or UI.line)
+			love.graphics.rectangle("fill",left,y+26,width-3,2)
 		end
+		if wide then return 42+dashboard(p,derived,x,y+42,w) end
+		return 42
 	end
-
-	local max_ry = py + ph - 30
-
-	if rcy < max_ry then
-		rcy = rcy + 4
-		-- key items
-		love.graphics.setColor(0.9, 0.9, 0.9, 1)
-		love.graphics.print("-- Key Items --", rcx, rcy)
-		rcy = rcy + line_h
-
-		local ki_count = 0
-		for _ in pairs(p.inventory.key_items or {}) do
-			ki_count = ki_count + 1
-		end
-		if ki_count == 0 then
-			love.graphics.setColor(0.5, 0.5, 0.5, 1)
-			love.graphics.print("(none)", rcx, rcy)
-			rcy = rcy + line_h
-		else
-			love.graphics.setColor(0.75, 0.75, 0.75, 1)
-			for id in pairs(p.inventory.key_items) do
-				local label = KEY_ITEM_LABELS[id] or id:gsub("_", " "):gsub("^%l", string.upper)
-				love.graphics.print(label, rcx, rcy)
-				rcy = rcy + line_h
-			end
-		end
-	end
-
-	if rcy < max_ry then
-		rcy = rcy + 4
-		-- recent discoveries
-		love.graphics.setColor(0.9, 0.9, 0.9, 1)
-		love.graphics.print("-- Recent Discoveries --", rcx, rcy)
-		rcy = rcy + line_h
-
-		local log = p.discovery_log or {}
-		if #log == 0 then
-			love.graphics.setColor(0.5, 0.5, 0.5, 1)
-			love.graphics.print("(none yet)", rcx, rcy)
-			rcy = rcy + line_h
-		else
-			love.graphics.setColor(0.75, 0.75, 0.75, 1)
-			local first_idx = math.max(1, #log - 4)
-			for i = #log, first_idx, -1 do
-				local label = DISCOVERY_LABELS[log[i]] or log[i]
-				love.graphics.print(label, rcx, rcy)
-				rcy = rcy + line_h
-			end
-		end
-	end
-
-	-- footer (anchored to panel bottom)
-	local footer_y = py + ph - 30
-	love.graphics.setColor(0.5, 0.5, 0.5, 1)
-	love.graphics.print("Press ESC to close", cx, footer_y)
-
-	love.graphics.setColor(1, 1, 1, 1)
+	local footer="[Tab] Section   "..(section==2 and "[Up / Down] Select   [Enter] Adopt   " or "")
+	local nav=links(p,"character").."   [Esc] Close"
+	if UI.font(13):getWidth(footer..nav)>UI.dimensions()-40 then footer=footer.."\n" end
+	UI.page("Character",rows,footer..nav,tabs)
 end
 
 return M

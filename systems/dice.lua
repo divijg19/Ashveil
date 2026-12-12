@@ -2,9 +2,9 @@ local M = {}
 
 local DC_BASELINE = 11
 
-function M.roll(bonus, dc)
+function M.roll(rng,bonus, dc)
 	dc = dc or DC_BASELINE
-	local result = love.math.random(1, 20) + (bonus or 0)
+	local result = rng:random(1, 20) + (bonus or 0)
 	local margin = result - dc
 
 	local level = "glimpse"
